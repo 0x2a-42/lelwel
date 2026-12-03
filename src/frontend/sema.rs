@@ -2,6 +2,7 @@ use codespan_reporting::diagnostic::Severity;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Not;
 
 use super::ast::*;
 use super::diag::LanguageErrors;
@@ -662,7 +663,7 @@ impl<'a> GeneralCheck<'a> {
                     let right_rec = if let Some((_, last)) = concat_ops.last() {
                         let mut right_rec = FxHashSet::default();
                         self.check_right_rec(cst, sema, rule, last, &mut right_rec);
-                        Some(right_rec)
+                        right_rec.is_empty().not().then_some(right_rec)
                     } else {
                         None
                     };
