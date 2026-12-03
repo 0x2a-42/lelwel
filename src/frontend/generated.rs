@@ -547,7 +547,9 @@ impl<'a> Parser<'a> {
         if self.error_node.is_none() {
             self.error_node = Some(self.cst.data.open());
         }
-        self.advance(true, diags);
+        if self.current != self.end_of_input {
+            self.advance(true, diags);
+        }
     }
     fn peek(&self, lookahead: usize) -> Token {
         self.tokens
