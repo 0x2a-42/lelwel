@@ -296,6 +296,10 @@ impl Name {
     pub fn value<'a>(&self, cst: &'a Cst<'_>) -> Option<(&'a str, Span)> {
         cst.child_token(self.syntax, Token::Id)
     }
+    pub fn is_token(&self, cst: &Cst<'_>) -> bool {
+        self.value(cst)
+            .is_some_and(|(name, _)| name.starts_with(|c: char| c.is_uppercase()))
+    }
 }
 impl Symbol {
     pub fn value<'a>(&self, cst: &'a Cst<'_>) -> Option<(&'a str, Span)> {

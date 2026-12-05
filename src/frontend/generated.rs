@@ -408,7 +408,14 @@ impl std::fmt::Debug for Rule {
 macro_rules! expect {
     ($token:ident, $msg:literal, $self:expr, $diags:expr) => {
         if let Token::$token = $self.current {
-            $self.advance(false, $diags);
+            $self.advance(Token::$token, false, $diags);
+        } else {
+            $self.error($diags, err![$self, $msg]);
+        }
+    };
+    ($token:ident, $msg:literal, $self:expr, $diags:expr, $rename:ident) => {
+        if let Token::$token = $self.current {
+            $self.advance(Token::$rename, false, $diags);
         } else {
             $self.error($diags, err![$self, $msg]);
         }
@@ -418,7 +425,17 @@ macro_rules! expect {
 macro_rules! try_expect {
     ($token:ident, $msg:literal, $self:expr, $diags:expr) => {
         if let Token::$token = $self.current {
-            $self.advance(false, $diags);
+            $self.advance(Token::$token, false, $diags);
+        } else {
+            if $self.in_ordered_choice {
+                return None;
+            }
+            $self.error($diags, err![$self, $msg]);
+        }
+    };
+    ($token:ident, $msg:literal, $self:expr, $diags:expr, $rename:ident) => {
+        if let Token::$token = $self.current {
+            $self.advance(Token::$rename, false, $diags);
         } else {
             if $self.in_ordered_choice {
                 return None;
@@ -464,12 +481,17 @@ impl<'a> Parser<'a> {
         self.error_since_advance = true;
         diags.push(diag);
     }
-    fn advance(&mut self, error: bool, diags: &mut Vec<<Self as ParserCallbacks<'a>>::Diagnostic>) {
+    fn advance(
+        &mut self,
+        token: Token,
+        error: bool,
+        diags: &mut Vec<<Self as ParserCallbacks<'a>>::Diagnostic>,
+    ) {
         if !error {
             self.close_error_node(diags);
             self.error_since_advance = false;
         }
-        self.cst.data.advance(self.current, false);
+        self.cst.data.advance(token, false);
         loop {
             self.pos += 1;
             match self.tokens.get(self.pos) {
@@ -548,7 +570,7 @@ impl<'a> Parser<'a> {
             self.error_node = Some(self.cst.data.open());
         }
         if self.current != self.end_of_input {
-            self.advance(true, diags);
+            self.advance(self.current, true, diags);
         }
     }
     fn peek(&self, lookahead: usize) -> Token {

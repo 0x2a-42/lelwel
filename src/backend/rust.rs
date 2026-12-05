@@ -956,9 +956,14 @@ impl RustOutput {
                         let sym = token
                             .symbol(cst)
                             .map_or(name, |(sym, _)| &sym[1..sym.len() - 1]);
+                        let rename = if let Some(rename) = sema.token_rename.get(&regex) {
+                            format!(", {rename}")
+                        } else {
+                            String::new()
+                        };
                         output.write_all(
                             format!(
-                                "{expect_macro}({name}, {}, {parser_name}, diags);\n",
+                                "{expect_macro}({name}, {}, {parser_name}, diags{rename});\n",
                                 syntax_error_message(&[sym.to_string()])
                             )
                             .indent(level)
@@ -972,9 +977,14 @@ impl RustOutput {
                 if let Some(token) = TokenDecl::cast(cst, decl) {
                     let name = token.name(cst).unwrap().0;
                     let sym = token.symbol(cst).unwrap().0;
+                    let rename = if let Some(rename) = sema.token_rename.get(&regex) {
+                        format!(", {rename}")
+                    } else {
+                        String::new()
+                    };
                     output.write_all(
                         format!(
-                            "{expect_macro}({name}, {}, {parser_name}, diags);\n",
+                            "{expect_macro}({name}, {}, {parser_name}, diags{rename});\n",
                             syntax_error_message(&[sym.to_string()])
                         )
                         .indent(level)
@@ -1297,7 +1307,7 @@ impl RustOutput {
             }
             Regex::NodeRename(rename) => {
                 let name = &rename.value(cst).unwrap().0[1..];
-                if !name.is_empty() {
+                if !name.is_empty() && name.starts_with(|c: char| c.is_lowercase()) {
                     output.write_all(
                         format!("node_kind = Rule::{};\n", snake_to_pascal_case(name))
                             .indent(level)
