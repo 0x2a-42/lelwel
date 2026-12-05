@@ -148,6 +148,7 @@ pub struct SemanticData<'a> {
     pub undefined_rules: BTreeSet<&'a str>,
     pub undefined_tokens: BTreeSet<&'a str>,
     pub used_in_ordered_choice: FxHashSet<NodeRef>,
+    pub token_rename: FxHashMap<Regex, &'a str>,
 }
 
 #[derive(Default)]
@@ -262,7 +263,7 @@ impl<'a> GeneralCheck<'a> {
         sema: &mut SemanticData<'a>,
     ) {
         if let Some(regex) = rule.regex(cst) {
-            self.check_regex(cst, rule, regex, diags, sema, false, false);
+            self.check_regex(cst, rule, regex, diags, sema, false, false, None);
         } else {
             diags.push(Diagnostic::empty_rule(&rule.span(cst)));
         }
@@ -404,13 +405,15 @@ impl<'a> GeneralCheck<'a> {
         sema: &mut SemanticData<'a>,
         in_alt: bool,
         in_loop: bool,
+        last_token: Option<Regex>,
     ) -> RuleNodeElision {
         let elision = match regex {
             Regex::OrderedChoice(regex) => {
                 regex
                     .operands(cst)
                     .fold(RuleNodeElision::None, |acc, regex| {
-                        let elision = self.check_regex(cst, rule, regex, diags, sema, false, false);
+                        let elision =
+                            self.check_regex(cst, rule, regex, diags, sema, false, false, None);
                         acc.alt(elision)
                     })
             }
@@ -418,20 +421,28 @@ impl<'a> GeneralCheck<'a> {
                 regex
                     .operands(cst)
                     .fold(RuleNodeElision::None, |acc, regex| {
-                        let elision = self.check_regex(cst, rule, regex, diags, sema, true, false);
+                        let elision =
+                            self.check_regex(cst, rule, regex, diags, sema, true, false, None);
                         acc.alt(elision)
                     })
             }
             Regex::Concat(regex) => {
                 let mut in_alt = in_alt;
                 let mut in_loop = in_loop;
+                let mut last_token = None;
                 regex
                     .operands(cst)
                     .fold(RuleNodeElision::None, |acc, regex| {
-                        let elision =
-                            self.check_regex(cst, rule, regex, diags, sema, in_alt, in_loop);
+                        let elision = self.check_regex(
+                            cst, rule, regex, diags, sema, in_alt, in_loop, last_token,
+                        );
                         in_alt = false;
                         in_loop = false;
+                        last_token = match regex {
+                            Regex::Name(name) if name.is_token(cst) => Some(regex),
+                            Regex::Symbol(_) => Some(regex),
+                            _ => None,
+                        };
                         if (acc == RuleNodeElision::Unconditional || rule.is_elided(cst))
                             && matches!(regex, Regex::NodeElision(_))
                         {
@@ -441,20 +452,20 @@ impl<'a> GeneralCheck<'a> {
                     })
             }
             Regex::Paren(regex) => regex.inner(cst).map_or(RuleNodeElision::None, |regex| {
-                self.check_regex(cst, rule, regex, diags, sema, false, in_loop)
+                self.check_regex(cst, rule, regex, diags, sema, false, in_loop, None)
             }),
             Regex::Optional(regex) => regex.operand(cst).map_or(RuleNodeElision::None, |regex| {
-                self.check_regex(cst, rule, regex, diags, sema, false, true)
+                self.check_regex(cst, rule, regex, diags, sema, false, true, None)
                     .opt()
             }),
             Regex::Star(regex) => regex
                 .operand(cst)
                 .map_or(RuleNodeElision::None, |regex| {
-                    self.check_regex(cst, rule, regex, diags, sema, false, true)
+                    self.check_regex(cst, rule, regex, diags, sema, false, true, None)
                 })
                 .opt(),
             Regex::Plus(regex) => regex.operand(cst).map_or(RuleNodeElision::None, |regex| {
-                self.check_regex(cst, rule, regex, diags, sema, false, true)
+                self.check_regex(cst, rule, regex, diags, sema, false, true, None)
             }),
             Regex::Name(regex) => {
                 if let Some((name, name_span)) = regex.value(cst) {
@@ -523,13 +534,23 @@ impl<'a> GeneralCheck<'a> {
                     let name = &name[1..];
                     if !name.is_empty() {
                         if name.starts_with(|c: char| c.is_uppercase()) {
-                            diags.push(Diagnostic::uppercase_rule(&name_span, name));
+                            if let Some(last_token) = last_token {
+                                if let Some(decl) =
+                                    self.get_symbol_binding(name, false, &name_span, diags, sema)
+                                {
+                                    sema.token_rename.insert(last_token, name);
+                                    sema.decl_bindings.insert(regex.syntax(), decl);
+                                }
+                            } else {
+                                diags.push(Diagnostic::rename_token(&name_span));
+                            }
+                        } else {
+                            sema.has_rule_rename.insert(rule);
+                            sema.rule_bindings
+                                .entry(name)
+                                .and_modify(|val| val.push(regex.syntax()))
+                                .or_insert(vec![regex.syntax()]);
                         }
-                        sema.has_rule_rename.insert(rule);
-                        sema.rule_bindings
-                            .entry(name)
-                            .and_modify(|val| val.push(regex.syntax()))
-                            .or_insert(vec![regex.syntax()]);
                     } else {
                         diags.push(Diagnostic::missing_node_name(&name_span));
                     }
@@ -1674,10 +1695,14 @@ impl UsageValidator {
                     .get(&sym.syntax())
                     .map(|node| sema.used.insert(*node));
             }
+            Regex::NodeRename(rename) => {
+                sema.decl_bindings
+                    .get(&rename.syntax())
+                    .map(|node| sema.used.insert(*node));
+            }
             Regex::Predicate(_)
             | Regex::Action(_)
             | Regex::Assertion(_)
-            | Regex::NodeRename(_)
             | Regex::NodeElision(_)
             | Regex::NodeMarker(_)
             | Regex::NodeCreation(_)
